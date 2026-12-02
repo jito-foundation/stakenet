@@ -361,6 +361,7 @@ pub enum Commands {
     ViewConfig(ViewConfig),
     ViewPriorityFeeConfig(ViewPriorityFeeConfig),
     ViewNextIndexToRemove(ViewNextIndexToRemove),
+    ViewInstantUnstakeRatios(ViewInstantUnstakeRatios),
     ViewBlacklist(ViewBlacklist),
     ViewDirectedStakeTickets(ViewDirectedStakeTickets),
     ViewDirectedStakeTicket(ViewDirectedStakeTicket),
@@ -464,6 +465,32 @@ pub struct ViewPriorityFeeConfig {
 pub struct ViewNextIndexToRemove {
     #[command(flatten)]
     pub view_parameters: ViewParameters,
+}
+
+#[derive(Parser)]
+#[command(
+    about = "Recompute the instant unstake delinquency ratio and JitoSOL stake for every validator"
+)]
+pub struct ViewInstantUnstakeRatios {
+    #[command(flatten)]
+    pub view_parameters: ViewParameters,
+
+    /// Epoch to evaluate as the current epoch (defaults to the cluster's current epoch).
+    /// Under alpenglow the ratio is measured over the epoch before this one.
+    #[arg(long)]
+    pub epoch: Option<u16>,
+
+    /// Only show validators at or below this ratio (e.g. 0.7 to see those that would be unstaked)
+    #[arg(long)]
+    pub max_ratio: Option<f64>,
+
+    /// Only show validators with at least this much JitoSOL staked (active + transient, in SOL)
+    #[arg(long)]
+    pub min_stake_sol: Option<f64>,
+
+    /// Sort by JitoSOL staked (descending) instead of by ratio (ascending)
+    #[arg(long, default_value = "false")]
+    pub sort_by_stake: bool,
 }
 
 // ---------- ACTIONS ------------

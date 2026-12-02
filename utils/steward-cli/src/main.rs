@@ -35,6 +35,7 @@ use commands::{
         view_directed_stake_meta::command_view_directed_stake_meta,
         view_directed_stake_tickets::command_view_directed_stake_tickets,
         view_directed_stake_whitelist::command_view_directed_stake_whitelist,
+        view_instant_unstake_ratios::command_view_instant_unstake_ratios,
         view_next_index_to_remove::command_view_next_index_to_remove,
         view_priority_fee_config::command_view_priority_fee_config, view_state::command_view_state,
     },
@@ -127,6 +128,9 @@ async fn main() -> Result<()> {
         Commands::ViewState(args) => command_view_state(args, &client, steward_program_id).await,
         Commands::ViewNextIndexToRemove(args) => {
             command_view_next_index_to_remove(args, &client, steward_program_id).await
+        }
+        Commands::ViewInstantUnstakeRatios(args) => {
+            command_view_instant_unstake_ratios(args, &client, steward_program_id).await
         }
         Commands::ViewBlacklist(args) => {
             command_view_blacklist(
