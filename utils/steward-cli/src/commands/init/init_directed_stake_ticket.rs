@@ -4,6 +4,7 @@
 //! in the `jito_steward` program. This account stores metadata for managing directed
 //! stake operations within the steward system.
 
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -14,10 +15,9 @@ use solana_program::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::read_keypair_file;
 use solana_sdk::signer::Signer;
-use solana_sdk::transaction::Transaction;
 use stakenet_sdk::utils::{
     accounts::{get_directed_stake_ticket_address, get_directed_stake_whitelist_address},
-    transactions::{configure_instruction, print_base58_tx},
+    transactions::print_base58_tx,
 };
 
 use crate::{
@@ -94,35 +94,29 @@ pub async fn command_init_directed_stake_ticket(
         .data(),
     };
 
-    let configured_ix = configure_instruction(
-        &[instruction],
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissioned_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = vec![instruction];
 
     if args.permissioned_parameters.transaction_parameters.print_tx {
-        print_base58_tx(&configured_ix);
+        print_base58_tx(&ixs);
         return Ok(());
     }
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority_pubkey),
         &[&authority_keypair],
         blockhash,
     );
 
     let signature = client
-        .send_and_confirm_transaction_with_spinner(&transaction)
+        .send_and_confirm_cli_transaction_with_spinner(&transaction)
         .await?;
 
     println!("✅ DirectedStakeTicket initialized successfully!");

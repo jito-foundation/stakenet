@@ -1,3 +1,4 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::{num::NonZeroU32, sync::Arc};
 
 use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
@@ -8,13 +9,9 @@ use solana_program::instruction::Instruction;
 #[allow(deprecated)]
 use solana_sdk::{
     pubkey::Pubkey, signature::read_keypair_file, signer::Signer, stake, system_program, sysvar,
-    transaction::Transaction,
 };
 use spl_stake_pool::find_stake_program_address;
-use stakenet_sdk::utils::{
-    accounts::{get_all_steward_accounts, get_validator_history_address},
-    transactions::configure_instruction,
-};
+use stakenet_sdk::utils::accounts::{get_all_steward_accounts, get_validator_history_address};
 use validator_history::id as validator_history_id;
 
 use crate::{commands::command_args::PermissionedParameters, utils::transactions::maybe_print_tx};
@@ -154,24 +151,14 @@ pub async fn command_manually_add_validator(
         .data(),
     };
 
-    let configured_ix = configure_instruction(
-        &[ix],
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissioned_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = vec![ix];
 
     // If printing, do so and return early without requiring the authority keypair
-    if maybe_print_tx(
-        &configured_ix,
-        &args.permissioned_parameters.transaction_parameters,
-    ) {
+    if maybe_print_tx(&ixs, &args.permissioned_parameters.transaction_parameters) {
         return Ok(());
     }
 
@@ -180,15 +167,16 @@ pub async fn command_manually_add_validator(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
 
     let signature = client
-        .send_and_confirm_transaction_with_spinner(&transaction)
+        .send_and_confirm_cli_transaction_with_spinner(&transaction)
         .await?;
 
     println!("Signature: {signature}");

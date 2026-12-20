@@ -35,6 +35,7 @@ solana-bincode = "=2.2.1"
 solana-clap-utils = "=1.8.26"
 solana-client = "=2.3.3"
 solana-gossip = { git = "https://github.com/gzalz/agave", branch = "gzalz/v2.3.3" }
+solana-message = { version = "5.0.0", features = ["wincode"] }
 solana-metrics = "=2.3.3"
 solana-native-token = "=2.2.2"
 solana-net-utils = "=2.3.3"

@@ -1,13 +1,11 @@
 use anchor_lang::InstructionData;
 use anchor_lang::ToAccountMetas;
 use bytemuck::{bytes_of, Pod, Zeroable};
-use solana_sdk::{
-    compute_budget::ComputeBudgetInstruction, instruction::Instruction, pubkey::Pubkey,
-    signature::Signature,
-};
+use solana_sdk::{instruction::Instruction, pubkey::Pubkey, signature::Signature};
 use stakenet_sdk::models::entries::Address;
 use stakenet_sdk::utils::accounts::get_validator_history_address;
 use stakenet_sdk::utils::accounts::get_validator_history_config_address;
+use stakenet_sdk::utils::v1_transaction::{ComputeBudget, PackagedTransaction};
 
 #[derive(Clone, Debug)]
 pub struct GossipEntry {
@@ -52,16 +50,18 @@ impl Address for GossipEntry {
 }
 
 impl GossipEntry {
-    pub fn build_update_tx(&self, priority_fee: u64) -> Vec<Instruction> {
-        let mut ixs = vec![
-            ComputeBudgetInstruction::set_compute_unit_limit(100_000),
-            ComputeBudgetInstruction::set_compute_unit_price(priority_fee),
-            build_verify_signature_ix(
-                self.signature.as_ref(),
-                self.identity.to_bytes(),
-                &self.message,
-            ),
-        ];
+    pub fn build_update_tx(&self, priority_fee: u64) -> PackagedTransaction {
+        let compute_budget = ComputeBudget {
+            compute_unit_limit: Some(100_000),
+            compute_unit_price: Some(priority_fee),
+            ..ComputeBudget::default()
+        };
+
+        let mut ixs = vec![build_verify_signature_ix(
+            self.signature.as_ref(),
+            self.identity.to_bytes(),
+            &self.message,
+        )];
 
         ixs.push(Instruction {
             program_id: self.program_id,
@@ -75,7 +75,7 @@ impl GossipEntry {
             .to_account_metas(None),
             data: validator_history::instruction::CopyGossipContactInfo {}.data(),
         });
-        ixs
+        PackagedTransaction::new(ixs, compute_budget)
     }
 }
 

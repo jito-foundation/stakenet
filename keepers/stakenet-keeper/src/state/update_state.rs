@@ -6,8 +6,8 @@ use jito_tip_distribution_sdk::derive_tip_distribution_account_address;
 
 use solana_client::{nonblocking::rpc_client::RpcClient, rpc_response::RpcVoteAccountInfo};
 use solana_sdk::{
-    account::Account, commitment_config::CommitmentConfig, instruction::Instruction,
-    pubkey::Pubkey, signature::Keypair, signer::Signer, sysvar,
+    account::Account, commitment_config::CommitmentConfig, pubkey::Pubkey, signature::Keypair,
+    signer::Signer, sysvar,
 };
 
 use stakenet_sdk::utils::{
@@ -21,6 +21,7 @@ use stakenet_sdk::utils::{
     transactions::{
         get_multiple_accounts_batched, get_vote_accounts_with_retry, submit_transactions,
     },
+    v1_transaction::{ComputeBudget, PackagedTransaction},
 };
 use validator_history::{constants::MIN_VOTE_EPOCHS, ClusterHistory, ValidatorHistory};
 
@@ -365,13 +366,13 @@ async fn create_missing_validator_history_accounts(
                 Some(_) => None,
                 None => {
                     // Create accounts that don't exist
-                    let ix =
+                    let ixs =
                         get_create_validator_history_instructions(vote_pubkey, program_id, keypair);
-                    Some(ix)
+                    Some(PackagedTransaction::new(ixs, ComputeBudget::default()))
                 }
             }
         })
-        .collect::<Vec<Vec<Instruction>>>();
+        .collect::<Vec<PackagedTransaction>>();
 
     let accounts_created = create_transactions.len();
 

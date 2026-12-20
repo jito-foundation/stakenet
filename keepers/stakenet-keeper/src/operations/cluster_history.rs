@@ -9,9 +9,7 @@ use crate::state::keeper_state::KeeperState;
 use anchor_lang::{InstructionData, ToAccountMetas};
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_metrics::datapoint_error;
-#[allow(deprecated)]
 use solana_sdk::{
-    compute_budget,
     epoch_info::EpochInfo,
     instruction::Instruction,
     pubkey::Pubkey,
@@ -19,7 +17,11 @@ use solana_sdk::{
 };
 use stakenet_sdk::{
     models::{errors::JitoTransactionExecutionError, submit_stats::SubmitStats},
-    utils::{accounts::get_cluster_history_address, transactions::submit_transactions},
+    utils::{
+        accounts::get_cluster_history_address,
+        transactions::submit_transactions,
+        v1_transaction::{ComputeBudget, PackagedTransaction},
+    },
 };
 use std::sync::Arc;
 
@@ -111,19 +113,19 @@ pub async fn fire(
 
 // ----------------- OPERATION SPECIFIC FUNCTIONS -----------------
 
-pub fn get_update_cluster_info_instructions(
+pub fn get_update_cluster_info_transaction(
     program_id: &Pubkey,
     keypair: &Pubkey,
     priority_fee_in_microlamports: u64,
-) -> Vec<Instruction> {
+) -> PackagedTransaction {
     let cluster_history_account = get_cluster_history_address(program_id);
 
-    let priority_fee_ix = compute_budget::ComputeBudgetInstruction::set_compute_unit_price(
-        priority_fee_in_microlamports,
-    );
-    let heap_request_ix = compute_budget::ComputeBudgetInstruction::request_heap_frame(256 * 1024);
-    let compute_budget_ix =
-        compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(1_400_000);
+    let compute_budget = ComputeBudget {
+        compute_unit_limit: Some(1_400_000),
+        compute_unit_price: Some(priority_fee_in_microlamports),
+        heap_size: Some(256 * 1024),
+        ..ComputeBudget::default()
+    };
     let update_instruction = Instruction {
         program_id: *program_id,
         accounts: validator_history::accounts::CopyClusterInfo {
@@ -135,12 +137,7 @@ pub fn get_update_cluster_info_instructions(
         data: validator_history::instruction::CopyClusterInfo {}.data(),
     };
 
-    vec![
-        priority_fee_ix,
-        heap_request_ix,
-        compute_budget_ix,
-        update_instruction,
-    ]
+    PackagedTransaction::new(vec![update_instruction], compute_budget)
 }
 
 pub async fn update_cluster_info(
@@ -151,11 +148,18 @@ pub async fn update_cluster_info(
     retry_count: u16,
     confirmation_time: u64,
 ) -> Result<SubmitStats, JitoTransactionExecutionError> {
-    let ixs = get_update_cluster_info_instructions(
+    let transaction = get_update_cluster_info_transaction(
         program_id,
         &keypair.pubkey(),
         priority_fee_in_microlamports,
     );
 
-    submit_transactions(client, vec![ixs], keypair, retry_count, confirmation_time).await
+    submit_transactions(
+        client,
+        vec![transaction],
+        keypair,
+        retry_count,
+        confirmation_time,
+    )
+    .await
 }

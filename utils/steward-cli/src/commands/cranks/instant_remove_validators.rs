@@ -1,3 +1,4 @@
+use stakenet_sdk::utils::v1_transaction::{ComputeBudget, PackagedTransaction};
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -8,10 +9,7 @@ use solana_program::instruction::Instruction;
 use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file};
 use stakenet_sdk::{
     models::submit_stats::SubmitStats,
-    utils::{
-        accounts::{get_all_steward_accounts, get_directed_stake_meta_address},
-        transactions::configure_instruction,
-    },
+    utils::accounts::{get_all_steward_accounts, get_directed_stake_meta_address},
 };
 
 use crate::{
@@ -86,12 +84,21 @@ pub async fn command_crank_instant_remove_validators(
             .data(),
         };
 
-        let configured_ix = configure_instruction(&[ix], None, Some(1_400_000), None);
+        let compute_budget = ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            ..ComputeBudget::default()
+        };
+        let ixs = vec![ix];
 
         log::info!("Submitting Instant Removal");
-        let new_stats =
-            submit_packaged_transactions(client, vec![configured_ix], &payer, Some(50), None)
-                .await?;
+        let new_stats = submit_packaged_transactions(
+            client,
+            vec![PackagedTransaction::new(ixs, compute_budget)],
+            &payer,
+            Some(50),
+            None,
+        )
+        .await?;
 
         let all_steward_accounts =
             get_all_steward_accounts(client, &program_id, &steward_config).await?;

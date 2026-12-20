@@ -1,10 +1,11 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
 use anyhow::Result;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_program::instruction::Instruction;
-use solana_sdk::{pubkey::Pubkey, signer::Signer, transaction::Transaction};
+use solana_sdk::{pubkey::Pubkey, signer::Signer};
 use squads_multisig::{
     client::{
         get_multisig, proposal_create, vault_transaction_create, ProposalCreateAccounts,
@@ -14,7 +15,7 @@ use squads_multisig::{
     state::TransactionMessage,
     vault_transaction::VaultTransactionMessageExt,
 };
-use stakenet_sdk::utils::transactions::{configure_instruction, print_base58_tx};
+use stakenet_sdk::utils::transactions::print_base58_tx;
 
 use crate::{
     cli_signer::CliSigner,
@@ -173,25 +174,21 @@ pub async fn command_update_authority(
 
         let blockhash = client.get_latest_blockhash().await?;
 
-        let configured_ixs = configure_instruction(
-            &[vault_tx_ix, proposal_ix],
-            permissioned_parameters.transaction_parameters.priority_fee,
-            permissioned_parameters.transaction_parameters.compute_limit,
-            permissioned_parameters.transaction_parameters.heap_size,
-        );
+        let compute_budget = permissioned_parameters
+            .transaction_parameters
+            .compute_budget();
+        let ixs = vec![vault_tx_ix, proposal_ix];
 
-        if !maybe_print_tx(
-            &configured_ixs,
-            &permissioned_parameters.transaction_parameters,
-        ) {
-            let transaction = Transaction::new_signed_with_payer(
-                &configured_ixs,
+        if !maybe_print_tx(&ixs, &permissioned_parameters.transaction_parameters) {
+            let transaction = CliTransaction::new_signed_with_payer(
+                &ixs,
+                &compute_budget,
                 Some(&cli_signer.pubkey()),
                 &[&cli_signer],
                 blockhash,
             );
             let signature = client
-                .send_and_confirm_transaction_with_spinner(&transaction)
+                .send_and_confirm_cli_transaction_with_spinner(&transaction)
                 .await?;
 
             println!("Squads proposal created!");
@@ -200,12 +197,10 @@ pub async fn command_update_authority(
     } else {
         let blockhash = client.get_latest_blockhash().await?;
 
-        let configured_ix = configure_instruction(
-            &[ix],
-            permissioned_parameters.transaction_parameters.priority_fee,
-            permissioned_parameters.transaction_parameters.compute_limit,
-            permissioned_parameters.transaction_parameters.heap_size,
-        );
+        let compute_budget = permissioned_parameters
+            .transaction_parameters
+            .compute_budget();
+        let configured_ix = vec![ix];
 
         if maybe_print_tx(
             &configured_ix,
@@ -214,8 +209,9 @@ pub async fn command_update_authority(
             return Ok(());
         }
 
-        let transaction = Transaction::new_signed_with_payer(
+        let transaction = CliTransaction::new_signed_with_payer(
             &configured_ix,
+            &compute_budget,
             Some(&cli_signer.pubkey()),
             &[&cli_signer],
             blockhash,
@@ -225,7 +221,7 @@ pub async fn command_update_authority(
             print_base58_tx(&configured_ix)
         } else {
             let signature = client
-                .send_and_confirm_transaction_with_spinner(&transaction)
+                .send_and_confirm_cli_transaction_with_spinner(&transaction)
                 .await?;
 
             println!("Signature: {signature}");

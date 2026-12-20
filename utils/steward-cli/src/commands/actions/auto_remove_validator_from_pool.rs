@@ -1,3 +1,4 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -8,12 +9,12 @@ use solana_program::instruction::Instruction;
 #[allow(deprecated)]
 use solana_sdk::{
     commitment_config::CommitmentConfig, pubkey::Pubkey, signature::read_keypair_file,
-    signer::Signer, stake, system_program, transaction::Transaction,
+    signer::Signer, stake, system_program,
 };
 use spl_stake_pool::{find_stake_program_address, find_transient_stake_program_address};
 use stakenet_sdk::utils::{
     accounts::{get_all_steward_accounts, get_validator_history_address},
-    transactions::{configure_instruction, print_base58_tx},
+    transactions::print_base58_tx,
 };
 use validator_history::id as validator_history_id;
 
@@ -91,25 +92,22 @@ pub async fn command_auto_remove_validator_from_pool(
         .await
         .expect("Failed to get recent blockhash");
 
-    let configured_ix = configure_instruction(
-        &[ix],
-        args.transaction_parameters.priority_fee,
-        args.transaction_parameters.compute_limit,
-        args.transaction_parameters.heap_size,
-    );
+    let compute_budget = args.transaction_parameters.compute_budget();
+    let ixs = vec![ix];
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&payer.pubkey()),
         &[&payer],
         blockhash,
     );
 
     if args.transaction_parameters.print_tx {
-        print_base58_tx(&configured_ix)
+        print_base58_tx(&ixs)
     } else {
         let signature = client
-            .send_and_confirm_transaction_with_spinner_and_config(
+            .send_and_confirm_cli_transaction_with_spinner_and_config(
                 &transaction,
                 CommitmentConfig::default(),
                 RpcSendTransactionConfig {

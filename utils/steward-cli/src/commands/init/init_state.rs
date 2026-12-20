@@ -1,3 +1,5 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::sync::Arc;
 
 use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
@@ -10,12 +12,10 @@ use solana_sdk::{
     pubkey::Pubkey,
     signature::{read_keypair_file, Keypair, Signature},
     signer::Signer,
-    transaction::Transaction,
 };
 
-use crate::utils::{
-    accounts::{get_stake_pool_account, get_steward_config_account, get_steward_state_address},
-    transactions::configure_instruction,
+use crate::utils::accounts::{
+    get_stake_pool_account, get_steward_config_account, get_steward_state_address,
 };
 
 const REALLOCS_PER_TX: usize = 10;
@@ -75,15 +75,7 @@ pub async fn command_init_state(
             &steward_config,
             &validator_list,
             reallocs_per_transaction,
-            args.permissioned_parameters
-                .transaction_parameters
-                .priority_fee,
-            args.permissioned_parameters
-                .transaction_parameters
-                .compute_limit,
-            args.permissioned_parameters
-                .transaction_parameters
-                .heap_size,
+            &args.permissioned_parameters.transaction_parameters.compute_budget(),
         )
         .await?;
 
@@ -110,9 +102,7 @@ async fn _realloc_x_times(
     steward_config: &Pubkey,
     validator_list: &Pubkey,
     count: usize,
-    priority_fee: Option<u64>,
-    compute_limit: Option<u32>,
-    heap_size: Option<u32>,
+    compute_budget: &ComputeBudget,
 ) -> Result<Signature> {
     let ixs = vec![
         Instruction {
@@ -132,17 +122,16 @@ async fn _realloc_x_times(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let configured_ixs = configure_instruction(&ixs, priority_fee, compute_limit, heap_size);
-
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ixs,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
 
     let signature = client
-        .send_and_confirm_transaction_with_spinner(&transaction)
+        .send_and_confirm_cli_transaction_with_spinner(&transaction)
         .await?;
 
     Ok(signature)

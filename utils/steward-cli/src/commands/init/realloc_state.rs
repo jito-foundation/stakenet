@@ -1,3 +1,5 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::sync::Arc;
 
 use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
@@ -10,13 +12,12 @@ use solana_sdk::{
     pubkey::Pubkey,
     signature::{read_keypair_file, Keypair, Signature},
     signer::Signer,
-    transaction::Transaction,
 };
 
 use crate::commands::command_args::ReallocState;
 use stakenet_sdk::utils::{
     accounts::{get_stake_pool_account, get_steward_config_account, get_steward_state_address},
-    transactions::{configure_instruction, print_base58_tx},
+    transactions::print_base58_tx,
 };
 
 const REALLOCS_PER_TX: usize = 10;
@@ -75,15 +76,10 @@ pub async fn command_realloc_state(
             &steward_config,
             &validator_list,
             reallocs_per_transaction,
-            args.permissioned_parameters
+            &args
+                .permissioned_parameters
                 .transaction_parameters
-                .priority_fee,
-            args.permissioned_parameters
-                .transaction_parameters
-                .compute_limit,
-            args.permissioned_parameters
-                .transaction_parameters
-                .heap_size,
+                .compute_budget(),
             args.permissioned_parameters.transaction_parameters.print_tx,
         )
         .await?;
@@ -108,9 +104,7 @@ async fn _realloc_x_times(
     steward_config: &Pubkey,
     validator_list: &Pubkey,
     count: usize,
-    priority_fee: Option<u64>,
-    compute_limit: Option<u32>,
-    heap_size: Option<u32>,
+    compute_budget: &ComputeBudget,
     print_tx: bool,
 ) -> Result<Signature> {
     let ixs = vec![
@@ -131,10 +125,9 @@ async fn _realloc_x_times(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let configured_ix = configure_instruction(&ixs, priority_fee, compute_limit, heap_size);
-
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
@@ -142,10 +135,10 @@ async fn _realloc_x_times(
 
     let mut signature = Signature::default();
     if print_tx {
-        print_base58_tx(&configured_ix);
+        print_base58_tx(&ixs);
     } else {
         signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("Signature: {signature}");

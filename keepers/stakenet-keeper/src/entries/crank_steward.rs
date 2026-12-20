@@ -52,7 +52,8 @@ use stakenet_sdk::{
         helpers::{
             check_stake_accounts, get_unprogressed_validators, DirectedRebalanceProgressionInfo,
         },
-        transactions::{configure_instruction, package_instructions, submit_packaged_transactions},
+        transactions::{package_instructions, submit_packaged_transactions},
+        v1_transaction::{ComputeBudget, PackagedTransaction},
     },
 };
 use validator_history::ValidatorHistory;
@@ -271,8 +272,15 @@ async fn _update_pool(
     );
 
     info!("Updating stake pool balances");
-    let update_txs_to_run =
-        package_instructions(&update_ixs, 1, priority_fee, Some(1_400_000), None);
+    let update_txs_to_run = package_instructions(
+        &update_ixs,
+        1,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
     let update_stats =
         submit_packaged_transactions(client, update_txs_to_run, payer, Some(50), None).await?;
 
@@ -290,9 +298,11 @@ async fn _update_pool(
     let deactivate_txs_to_run = package_instructions(
         &deactivate_delinquent_ixs,
         1,
-        priority_fee,
-        Some(1_400_000),
-        None,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
     );
     let update_stats =
         submit_packaged_transactions(client, deactivate_txs_to_run, payer, Some(50), None).await?;
@@ -300,8 +310,15 @@ async fn _update_pool(
     stats.combine(&update_stats);
 
     info!("Cleaning up removed validator entries");
-    let cleanup_txs_to_run =
-        package_instructions(&cleanup_ixs, 1, priority_fee, Some(1_400_000), None);
+    let cleanup_txs_to_run = package_instructions(
+        &cleanup_ixs,
+        1,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
     let cleanup_stats =
         submit_packaged_transactions(client, cleanup_txs_to_run, payer, Some(50), None).await?;
 
@@ -359,7 +376,14 @@ async fn _handle_instant_removal_validators(
             .data(),
         };
 
-        let configured_ix = configure_instruction(&[ix], priority_fee, Some(1_400_000), None);
+        let configured_ix = PackagedTransaction::new(
+            vec![ix],
+            ComputeBudget {
+                compute_unit_limit: Some(1_400_000),
+                compute_unit_price: priority_fee,
+                ..ComputeBudget::default()
+            },
+        );
 
         let new_stats =
             submit_packaged_transactions(client, vec![configured_ix], payer, Some(50), None)
@@ -541,7 +565,15 @@ async fn _handle_adding_validators(
         })
         .collect::<Vec<Instruction>>();
 
-    let txs_to_run = package_instructions(&ixs_to_run, 1, priority_fee, Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        &ixs_to_run,
+        1,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     info!(
         "Submitting transactions step=auto_add_validators instructions={} transactions={}",
@@ -658,7 +690,15 @@ async fn _handle_delinquent_validators(
         })
         .collect::<Vec<Instruction>>();
 
-    let txs_to_run = package_instructions(&ixs_to_run, 1, priority_fee, Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        &ixs_to_run,
+        1,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     info!(
         "Submitting transactions step=auto_remove_validators instructions={} transactions={}",
@@ -727,7 +767,14 @@ async fn _handle_epoch_maintenance(
         };
 
         let cu = validator_index_to_remove.map(|_| 1_400_000);
-        let configured_ix = configure_instruction(&[ix], priority_fee, cu, None);
+        let configured_ix = PackagedTransaction::new(
+            vec![ix],
+            ComputeBudget {
+                compute_unit_limit: cu,
+                compute_unit_price: priority_fee,
+                ..ComputeBudget::default()
+            },
+        );
 
         let new_stats =
             submit_packaged_transactions(client, vec![configured_ix], payer, Some(50), None)
@@ -791,7 +838,15 @@ async fn _handle_compute_score(
         })
         .collect::<Vec<Instruction>>();
 
-    let txs_to_run = package_instructions(&ixs_to_run, 5, priority_fee, Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        &ixs_to_run,
+        5,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     info!(
         "Submitting transactions step=compute_score instructions={} transactions={}",
@@ -822,7 +877,13 @@ async fn _handle_compute_delegations(
         data: jito_steward::instruction::ComputeDelegations {}.data(),
     };
 
-    let configured_ix = configure_instruction(&[ix], priority_fee, None, None);
+    let configured_ix = PackagedTransaction::new(
+        vec![ix],
+        ComputeBudget {
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     let stats =
         submit_packaged_transactions(client, vec![configured_ix], payer, Some(50), None).await?;
@@ -848,7 +909,13 @@ async fn _handle_idle(
         data: jito_steward::instruction::Idle {}.data(),
     };
 
-    let configured_ix = configure_instruction(&[ix], priority_fee, None, None);
+    let configured_ix = PackagedTransaction::new(
+        vec![ix],
+        ComputeBudget {
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     let stats =
         submit_packaged_transactions(client, vec![configured_ix], payer, Some(50), None).await?;
@@ -888,7 +955,15 @@ async fn _handle_compute_instant_unstake(
         })
         .collect::<Vec<Instruction>>();
 
-    let txs_to_run = package_instructions(&ixs_to_run, 1, priority_fee, Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        &ixs_to_run,
+        1,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     info!(
         "Submitting transactions step=compute_instant_unstake instructions={} transactions={}",
@@ -1020,7 +1095,15 @@ async fn _handle_rebalance(
         })
         .collect();
 
-    let txs_to_run = package_instructions(&ixs_to_run, 2, priority_fee, Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        &ixs_to_run,
+        2,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     info!(
         "Submitting transactions step=rebalance instructions={} transactions={}",
@@ -1107,8 +1190,15 @@ async fn _handle_directed_rebalance(
             amount,
         );
 
-        let txs_to_run =
-            package_instructions(&[instruction], 1, priority_fee, Some(1_400_000), None);
+        let txs_to_run = package_instructions(
+            &[instruction],
+            1,
+            ComputeBudget {
+                compute_unit_limit: Some(1_400_000),
+                compute_unit_price: priority_fee,
+                ..ComputeBudget::default()
+            },
+        );
         let stats = submit_packaged_transactions(client, txs_to_run, payer, Some(30), None).await?;
         submit_stats.combine(&stats);
     }
@@ -1159,7 +1249,15 @@ async fn _handle_directed_rebalance(
         ixs_to_run.push(ix);
     }
 
-    let txs_to_run = package_instructions(&ixs_to_run, 1, priority_fee, Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        &ixs_to_run,
+        1,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: priority_fee,
+            ..ComputeBudget::default()
+        },
+    );
 
     info!(
         "Submitting transactions step=rebalance_directed instructions={} transactions={}",

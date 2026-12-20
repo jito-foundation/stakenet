@@ -12,6 +12,7 @@ use stakenet_sdk::{
             compute_coinbase_targets, compute_directed_stake_meta, compute_jitosol_prime_targets,
         },
         transactions::{package_instructions, submit_packaged_transactions},
+        v1_transaction::ComputeBudget,
     },
 };
 
@@ -30,7 +31,15 @@ async fn submit_targets(
         ixs.len()
     );
 
-    let txs_to_run = package_instructions(ixs, 8, Some(priority_fee), Some(1_400_000), None);
+    let txs_to_run = package_instructions(
+        ixs,
+        8,
+        ComputeBudget {
+            compute_unit_limit: Some(1_400_000),
+            compute_unit_price: Some(priority_fee),
+            ..ComputeBudget::default()
+        },
+    );
 
     Ok(submit_packaged_transactions(client, txs_to_run, keypair, Some(50), None).await?)
 }

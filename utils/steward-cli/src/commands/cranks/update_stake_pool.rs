@@ -15,9 +15,8 @@ use spl_stake_pool::{
 };
 use stakenet_sdk::utils::{
     accounts::get_all_steward_accounts,
-    transactions::{
-        configure_instruction, print_base58_tx, print_errors_if_any, submit_packaged_transactions,
-    },
+    transactions::{print_base58_tx, print_errors_if_any, submit_packaged_transactions},
+    v1_transaction::{ComputeBudget, PackagedTransaction},
 };
 
 use crate::commands::command_args::CrankUpdateStakePool;
@@ -103,14 +102,12 @@ pub async fn command_crank_update_stake_pool(
         ),
     ];
 
-    let priority_fee = args
-        .permissionless_parameters
-        .transaction_parameters
-        .priority_fee;
-    let compute_limit = args
-        .permissionless_parameters
-        .transaction_parameters
-        .compute_limit;
+    let transaction_parameters = &args.permissionless_parameters.transaction_parameters;
+    let compute_budget = ComputeBudget {
+        compute_unit_limit: transaction_parameters.compute_limit.or(Some(1_400_000)),
+        compute_unit_price: transaction_parameters.priority_fee,
+        ..ComputeBudget::default()
+    };
 
     if args
         .permissionless_parameters
@@ -132,11 +129,9 @@ pub async fn command_crank_update_stake_pool(
             "Updating validator list balances ({} transactions)...",
             update_list_instructions.len()
         );
-        let update_txs: Vec<Vec<Instruction>> = update_list_instructions
+        let update_txs: Vec<PackagedTransaction> = update_list_instructions
             .into_iter()
-            .map(|ix| {
-                configure_instruction(&[ix], priority_fee, compute_limit.or(Some(1_400_000)), None)
-            })
+            .map(|ix| PackagedTransaction::new(vec![ix], compute_budget))
             .collect();
 
         let update_stats =
@@ -152,11 +147,9 @@ pub async fn command_crank_update_stake_pool(
 
     // Execute final cleanup transactions
     println!("Updating stake pool balance and cleaning up...");
-    let cleanup_txs: Vec<Vec<Instruction>> = final_instructions
+    let cleanup_txs: Vec<PackagedTransaction> = final_instructions
         .into_iter()
-        .map(|ix| {
-            configure_instruction(&[ix], priority_fee, compute_limit.or(Some(1_400_000)), None)
-        })
+        .map(|ix| PackagedTransaction::new(vec![ix], compute_budget))
         .collect();
 
     let cleanup_stats =

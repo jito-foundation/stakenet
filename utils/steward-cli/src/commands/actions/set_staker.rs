@@ -1,16 +1,15 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anyhow::Result;
 use solana_client::nonblocking::rpc_client::RpcClient;
 
-use solana_sdk::{
-    pubkey::Pubkey, signature::read_keypair_file, signer::Signer, transaction::Transaction,
-};
+use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file, signer::Signer};
 use spl_stake_pool::instruction::set_staker;
 
 use crate::commands::command_args::SetStaker;
 
-use crate::utils::transactions::{configure_instruction, maybe_print_tx};
+use crate::utils::transactions::maybe_print_tx;
 use stakenet_sdk::utils::accounts::get_all_steward_accounts;
 
 pub async fn command_set_staker(
@@ -38,32 +37,23 @@ pub async fn command_set_staker(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let configured_ix = configure_instruction(
-        &[set_staker_ix],
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissioned_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = vec![set_staker_ix];
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
 
-    if !maybe_print_tx(
-        &configured_ix,
-        &args.permissioned_parameters.transaction_parameters,
-    ) {
+    if !maybe_print_tx(&ixs, &args.permissioned_parameters.transaction_parameters) {
         let signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("Signature: {signature}");

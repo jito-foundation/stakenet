@@ -1,3 +1,4 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -6,12 +7,10 @@ use clap::Parser;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_program::instruction::Instruction;
 #[allow(deprecated)]
-use solana_sdk::{
-    pubkey::Pubkey, signature::read_keypair_file, signer::Signer, transaction::Transaction,
-};
+use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file, signer::Signer};
 use stakenet_sdk::utils::{
     accounts::{get_all_steward_accounts, get_directed_stake_meta_address},
-    transactions::{configure_instruction, print_base58_tx},
+    transactions::print_base58_tx,
 };
 
 use crate::commands::command_args::PermissionedParameters;
@@ -52,31 +51,25 @@ pub async fn command_migrate_directed_to_algorithmic(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let configured_ix = configure_instruction(
-        &[ix],
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissioned_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = vec![ix];
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
 
     if args.permissioned_parameters.transaction_parameters.print_tx {
-        print_base58_tx(&configured_ix)
+        print_base58_tx(&ixs)
     } else {
         let signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("Signature: {signature}");

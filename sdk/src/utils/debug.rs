@@ -5,9 +5,9 @@ use jito_steward::{
     EPOCH_MAINTENANCE, POST_LOOP_IDLE, PRE_LOOP_IDLE, REBALANCE, REBALANCE_DIRECTED_COMPLETE,
 };
 use solana_client::nonblocking::rpc_client::RpcClient;
-use solana_sdk::{
-    instruction::Instruction, signature::Keypair, signer::Signer, transaction::Transaction,
-};
+use solana_sdk::{instruction::Instruction, signature::Keypair, signer::Signer};
+
+use crate::utils::v1_transaction::{send_v1_transaction_default, ComputeBudget, V1Transaction};
 
 // ----------- DEBUG SEND --------------
 
@@ -15,16 +15,31 @@ pub async fn debug_send_single_transaction(
     client: &Arc<RpcClient>,
     payer: &Arc<Keypair>,
     instructions: &[Instruction],
+    compute_budget: &ComputeBudget,
     debug_print: Option<bool>,
 ) -> Result<solana_sdk::signature::Signature, solana_client::client_error::ClientError> {
-    let transaction = Transaction::new_signed_with_payer(
-        instructions,
-        Some(&payer.pubkey()),
-        &[&payer],
-        client.get_latest_blockhash().await?,
-    );
+    let blockhash = client.get_latest_blockhash().await?;
 
-    let result = client.send_and_confirm_transaction(&transaction).await;
+    let transaction = V1Transaction::new_signed_with_payer(
+        instructions,
+        compute_budget,
+        &payer.pubkey(),
+        &[payer.as_ref()],
+        blockhash,
+    )
+    .map_err(|e| {
+        solana_client::client_error::ClientError::from(
+            solana_client::client_error::ClientErrorKind::Custom(e),
+        )
+    })?;
+
+    let result = match send_v1_transaction_default(client, &transaction).await {
+        Ok(signature) => client
+            .poll_for_signature(&signature)
+            .await
+            .map(|_| signature),
+        Err(e) => Err(e),
+    };
 
     if debug_print.unwrap_or(false) {
         match &result {
