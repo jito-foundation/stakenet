@@ -1,3 +1,5 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -5,9 +7,7 @@ use anyhow::Result;
 use clap::Parser;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_program::instruction::Instruction;
-use solana_sdk::{
-    pubkey::Pubkey, signature::read_keypair_file, signer::Signer, transaction::Transaction,
-};
+use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file, signer::Signer};
 use stakenet_sdk::utils::{accounts::get_steward_state_address, transactions::print_base58_tx};
 
 use crate::commands::command_args::PermissionedParameters;
@@ -43,8 +43,9 @@ pub async fn command_migrate_state_to_v2(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let transaction = Transaction::new_signed_with_payer(
+    let transaction = CliTransaction::new_signed_with_payer(
         std::slice::from_ref(&ix),
+        &ComputeBudget::default(),
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
@@ -54,7 +55,7 @@ pub async fn command_migrate_state_to_v2(
         print_base58_tx(&[ix])
     } else {
         let signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("Signature: {signature}");

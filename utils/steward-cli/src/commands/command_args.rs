@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use jito_steward::{UpdateParametersArgs, UpdatePriorityFeeParametersArgs};
 use solana_sdk::{commitment_config::CommitmentConfig, pubkey::Pubkey};
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::path::PathBuf;
 
 /// Commitment level for RPC queries
@@ -304,6 +305,18 @@ pub struct TransactionParameters {
     /// When enabled, prints the transaction as a spl-governance encoded InstructionData (Base64)
     #[arg(long, env, default_value_t = false)]
     pub print_gov_tx: bool,
+}
+
+impl TransactionParameters {
+    /// Compute budget from `--priority-fee`, `--compute-limit` and `--heap-size`.
+    pub fn compute_budget(&self) -> ComputeBudget {
+        ComputeBudget {
+            compute_unit_limit: self.compute_limit,
+            compute_unit_price: self.priority_fee,
+            heap_size: self.heap_size,
+            ..ComputeBudget::default()
+        }
+    }
 }
 
 #[derive(Parser)]

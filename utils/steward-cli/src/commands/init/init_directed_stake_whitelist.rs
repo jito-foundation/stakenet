@@ -5,6 +5,7 @@
 //! stake operations within the steward system.
 
 use crate::commands::command_args::InitDirectedStakeWhitelist;
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use anchor_lang::{InstructionData, ToAccountMetas};
 use anyhow::Result;
 use jito_steward::state::directed_stake::DirectedStakeWhitelist;
@@ -13,8 +14,7 @@ use solana_program::instruction::Instruction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::read_keypair_file;
 use solana_sdk::signer::Signer;
-use solana_sdk::transaction::Transaction;
-use stakenet_sdk::utils::transactions::{configure_instruction, print_base58_tx};
+use stakenet_sdk::utils::transactions::print_base58_tx;
 use std::sync::Arc;
 
 pub async fn command_init_directed_stake_whitelist(
@@ -50,25 +50,22 @@ pub async fn command_init_directed_stake_whitelist(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let configured_ix = configure_instruction(
-        &[instruction],
-        args.transaction_parameters.priority_fee,
-        args.transaction_parameters.compute_limit,
-        args.transaction_parameters.heap_size,
-    );
+    let compute_budget = args.transaction_parameters.compute_budget();
+    let ixs = vec![instruction];
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority_pubkey),
         &[&authority_keypair],
         blockhash,
     );
 
     if args.transaction_parameters.print_tx {
-        print_base58_tx(&configured_ix)
+        print_base58_tx(&ixs)
     } else {
         let signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("✅ DirectedStakeWhitelist initialized successfully!");

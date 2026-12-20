@@ -20,6 +20,7 @@
 //! 4. Configure transaction parameters (priority fee, compute limits)
 //! 5. Either print the transaction or submit it on-chain
 
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -189,7 +190,7 @@ pub async fn command_crank_compute_directed_stake_meta(
     let authority = read_keypair_file(&args.permissioned_parameters.authority_keypair_path)
         .map_err(|e| anyhow!("Failed to read keypair file: {e}"))?;
 
-    let txs_to_run = package_instructions(&ixs, 2, None, None, None);
+    let txs_to_run = package_instructions(&ixs, 2, ComputeBudget::default());
 
     println!("Submitting {} instructions", ixs.len());
     println!("Submitting {} transactions", txs_to_run.len());

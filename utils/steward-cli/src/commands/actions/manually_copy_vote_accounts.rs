@@ -1,3 +1,4 @@
+use stakenet_sdk::utils::v1_transaction::PackagedTransaction;
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -10,9 +11,7 @@ use crate::commands::command_args::ManuallyCopyVoteAccount;
 use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file, signer::Signer};
 use stakenet_sdk::utils::{
     accounts::{get_all_steward_accounts, get_validator_history_address},
-    transactions::{
-        configure_instruction, print_base58_tx, print_errors_if_any, submit_packaged_transactions,
-    },
+    transactions::{print_base58_tx, print_errors_if_any, submit_packaged_transactions},
 };
 
 pub async fn command_manually_copy_vote_account(
@@ -50,29 +49,27 @@ pub async fn command_manually_copy_vote_account(
         data: validator_history::instruction::CopyVoteAccount {}.data(),
     };
 
-    let configured_ix = configure_instruction(
-        &[ix],
-        args.permissionless_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissionless_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissionless_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissionless_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = vec![ix];
 
     if args
         .permissionless_parameters
         .transaction_parameters
         .print_tx
     {
-        print_base58_tx(&configured_ix)
+        print_base58_tx(&ixs)
     } else {
-        let submit_stats =
-            submit_packaged_transactions(client, vec![configured_ix], &payer, Some(1), None)
-                .await?;
+        let submit_stats = submit_packaged_transactions(
+            client,
+            vec![PackagedTransaction::new(ixs, compute_budget)],
+            &payer,
+            Some(1),
+            None,
+        )
+        .await?;
 
         print_errors_if_any(&submit_stats);
     }

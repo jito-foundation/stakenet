@@ -4,23 +4,19 @@
 //! `jito_steward` program. The ticket allows specifying stake preferences across multiple
 //! validators with custom stake share allocations.
 
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anyhow::anyhow;
 use clap::Parser;
 use jito_steward::DirectedStakePreference;
 use solana_client::nonblocking::rpc_client::RpcClient;
-use solana_sdk::{
-    pubkey::Pubkey, signature::read_keypair_file, signer::Signer, transaction::Transaction,
-};
+use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file, signer::Signer};
 use stakenet_sdk::utils::instructions::update_directed_stake_ticket;
 
 use crate::{
     commands::command_args::{parse_pubkey, parse_u16, PermissionedParameters},
-    utils::{
-        accounts::get_steward_config_account,
-        transactions::{configure_instruction, maybe_print_tx},
-    },
+    utils::{accounts::get_steward_config_account, transactions::maybe_print_tx},
 };
 
 #[derive(Parser)]
@@ -99,24 +95,14 @@ pub(crate) async fn command_update_directed_stake_ticket(
         preferences,
     );
 
-    let configured_ix = configure_instruction(
-        &[ix],
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissioned_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = vec![ix];
 
     // If we are printing, do so and return early without requiring the authority keypair
-    if maybe_print_tx(
-        &configured_ix,
-        &args.permissioned_parameters.transaction_parameters,
-    ) {
+    if maybe_print_tx(&ixs, &args.permissioned_parameters.transaction_parameters) {
         return Ok(());
     }
 
@@ -126,15 +112,16 @@ pub(crate) async fn command_update_directed_stake_ticket(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
 
     let signature = client
-        .send_and_confirm_transaction_with_spinner(&transaction)
+        .send_and_confirm_cli_transaction_with_spinner(&transaction)
         .await?;
 
     println!("Signature: {signature}");

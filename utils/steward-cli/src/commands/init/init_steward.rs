@@ -1,3 +1,4 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -12,11 +13,10 @@ use solana_sdk::{
     pubkey::Pubkey,
     signature::{read_keypair_file, Keypair},
     signer::Signer,
-    transaction::Transaction,
 };
 
 use crate::commands::command_args::InitSteward;
-use stakenet_sdk::utils::transactions::{configure_instruction, print_base58_tx};
+use stakenet_sdk::utils::transactions::print_base58_tx;
 
 pub async fn command_init_steward(
     args: InitSteward,
@@ -81,25 +81,22 @@ pub async fn command_init_steward(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let configured_ix = configure_instruction(
-        &[init_ix],
-        args.transaction_parameters.priority_fee,
-        args.transaction_parameters.compute_limit,
-        args.transaction_parameters.heap_size,
-    );
+    let compute_budget = args.transaction_parameters.compute_budget();
+    let ixs = vec![init_ix];
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ix,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority.pubkey()),
         &[&authority, &steward_config, &staker_keypair],
         blockhash,
     );
 
     if args.transaction_parameters.print_tx {
-        print_base58_tx(&configured_ix)
+        print_base58_tx(&ixs)
     } else {
         let signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("Signature: {signature}");

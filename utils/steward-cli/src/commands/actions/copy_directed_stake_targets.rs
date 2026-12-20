@@ -4,6 +4,7 @@
 //! `DirectedStakeMeta` account. This allows an authority to set specific stake target
 //! lamports for validators directly.
 
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
@@ -12,7 +13,7 @@ use clap::Parser;
 use solana_client::{nonblocking::rpc_client::RpcClient, rpc_config::RpcSendTransactionConfig};
 use solana_sdk::{
     commitment_config::CommitmentConfig, pubkey::Pubkey, signature::read_keypair_file,
-    signer::Signer, transaction::Transaction,
+    signer::Signer,
 };
 use stakenet_sdk::utils::accounts::{
     get_directed_stake_meta_address, get_stake_pool_account, get_steward_config_account,
@@ -21,7 +22,7 @@ use stakenet_sdk::utils::accounts::{
 
 use crate::{
     commands::command_args::{parse_pubkey, parse_u64, PermissionedParameters},
-    utils::transactions::{configure_instruction, maybe_print_tx},
+    utils::transactions::maybe_print_tx,
 };
 
 #[derive(Parser)]
@@ -135,24 +136,14 @@ pub(crate) async fn command_copy_directed_stake_targets(
         instructions.len()
     );
 
-    let configured_ixs = configure_instruction(
-        &instructions,
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit,
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size,
-    );
+    let compute_budget = args
+        .permissioned_parameters
+        .transaction_parameters
+        .compute_budget();
+    let ixs = instructions.to_vec();
 
     // If we are printing, do so and return early without requiring the authority keypair
-    if maybe_print_tx(
-        &configured_ixs,
-        &args.permissioned_parameters.transaction_parameters,
-    ) {
+    if maybe_print_tx(&ixs, &args.permissioned_parameters.transaction_parameters) {
         return Ok(());
     }
 
@@ -162,15 +153,16 @@ pub(crate) async fn command_copy_directed_stake_targets(
 
     let blockhash = client.get_latest_blockhash().await?;
 
-    let transaction = Transaction::new_signed_with_payer(
-        &configured_ixs,
+    let transaction = CliTransaction::new_signed_with_payer(
+        &ixs,
+        &compute_budget,
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
 
     let signature = client
-        .send_and_confirm_transaction_with_spinner_and_config(
+        .send_and_confirm_cli_transaction_with_spinner_and_config(
             &transaction,
             CommitmentConfig::processed(),
             RpcSendTransactionConfig::default(),

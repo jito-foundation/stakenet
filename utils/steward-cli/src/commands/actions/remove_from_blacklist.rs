@@ -1,3 +1,4 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use crate::cli_signer::CliSigner;
@@ -13,9 +14,9 @@ use squads_multisig::pda::{get_proposal_pda, get_transaction_pda, get_vault_pda}
 use squads_multisig::state::TransactionMessage;
 use squads_multisig::vault_transaction::VaultTransactionMessageExt;
 
-use crate::utils::transactions::{configure_instruction, maybe_print_tx};
+use crate::utils::transactions::maybe_print_tx;
 #[allow(deprecated)]
-use solana_sdk::{pubkey::Pubkey, signer::Signer, system_program, transaction::Transaction};
+use solana_sdk::{pubkey::Pubkey, signer::Signer, system_program};
 
 use crate::commands::command_args::RemoveFromBlacklist;
 use stakenet_sdk::utils::accounts::get_validator_history_address;
@@ -141,31 +142,22 @@ pub async fn command_remove_from_blacklist(
 
         let blockhash = client.get_latest_blockhash().await?;
 
-        let configured_ixs = configure_instruction(
-            &[vault_tx_ix, proposal_ix],
-            args.permissioned_parameters
-                .transaction_parameters
-                .priority_fee,
-            args.permissioned_parameters
-                .transaction_parameters
-                .compute_limit,
-            args.permissioned_parameters
-                .transaction_parameters
-                .heap_size,
-        );
+        let compute_budget = args
+            .permissioned_parameters
+            .transaction_parameters
+            .compute_budget();
+        let ixs = vec![vault_tx_ix, proposal_ix];
 
-        if !maybe_print_tx(
-            &configured_ixs,
-            &args.permissioned_parameters.transaction_parameters,
-        ) {
-            let transaction = Transaction::new_signed_with_payer(
-                &configured_ixs,
+        if !maybe_print_tx(&ixs, &args.permissioned_parameters.transaction_parameters) {
+            let transaction = CliTransaction::new_signed_with_payer(
+                &ixs,
+                &compute_budget,
                 Some(&cli_signer.pubkey()),
                 &[&cli_signer],
                 blockhash,
             );
             let signature = client
-                .send_and_confirm_transaction_with_spinner(&transaction)
+                .send_and_confirm_cli_transaction_with_spinner(&transaction)
                 .await?;
 
             println!("Squads proposal created!");
@@ -175,31 +167,25 @@ pub async fn command_remove_from_blacklist(
         // Direct execution
         let blockhash = client.get_latest_blockhash().await?;
 
-        let configured_ix = configure_instruction(
-            &[deblacklist_ix],
-            args.permissioned_parameters
-                .transaction_parameters
-                .priority_fee,
-            args.permissioned_parameters
-                .transaction_parameters
-                .compute_limit,
-            args.permissioned_parameters
-                .transaction_parameters
-                .heap_size,
-        );
+        let compute_budget = args
+            .permissioned_parameters
+            .transaction_parameters
+            .compute_budget();
+        let configured_ix = vec![deblacklist_ix];
 
         if !maybe_print_tx(
             &configured_ix,
             &args.permissioned_parameters.transaction_parameters,
         ) {
-            let transaction = Transaction::new_signed_with_payer(
+            let transaction = CliTransaction::new_signed_with_payer(
                 &configured_ix,
+                &compute_budget,
                 Some(&cli_signer.pubkey()),
                 &[&cli_signer],
                 blockhash,
             );
             let signature = client
-                .send_and_confirm_transaction_with_spinner(&transaction)
+                .send_and_confirm_cli_transaction_with_spinner(&transaction)
                 .await?;
 
             println!("Signature: {signature}");

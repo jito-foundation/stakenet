@@ -1,3 +1,4 @@
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -134,21 +135,29 @@ pub async fn command_remove_bad_validators(
             .transaction_parameters
             .chunk_size
             .unwrap_or(1),
-        args.permissioned_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissioned_parameters
-            .transaction_parameters
-            .compute_limit
-            .or(Some(1_400_000)),
-        args.permissioned_parameters
-            .transaction_parameters
-            .heap_size
-            .or(Some(256 * 1024)),
+        ComputeBudget {
+            compute_unit_limit: args
+                .permissioned_parameters
+                .transaction_parameters
+                .compute_limit
+                .or(Some(1_400_000)),
+            compute_unit_price: args
+                .permissioned_parameters
+                .transaction_parameters
+                .priority_fee,
+            heap_size: args
+                .permissioned_parameters
+                .transaction_parameters
+                .heap_size
+                .or(Some(256 * 1024)),
+            ..ComputeBudget::default()
+        },
     );
 
     if args.permissioned_parameters.transaction_parameters.print_tx {
-        txs_to_run.iter().for_each(|tx| print_base58_tx(tx));
+        txs_to_run
+            .iter()
+            .for_each(|tx| print_base58_tx(&tx.instructions));
     } else {
         println!("Submitting {} instructions", ixs_to_run.len());
 

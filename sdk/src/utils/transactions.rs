@@ -13,21 +13,27 @@ use solana_metrics::datapoint_error;
 use solana_program::hash::Hash;
 use solana_sdk::bs58;
 use solana_sdk::commitment_config::CommitmentLevel;
-use solana_sdk::compute_budget::ComputeBudgetInstruction;
-use solana_sdk::packet::PACKET_DATA_SIZE;
 use solana_sdk::transaction::TransactionError;
 use solana_sdk::{
     account::Account, commitment_config::CommitmentConfig, instruction::AccountMeta,
-    instruction::Instruction, packet::Packet, pubkey::Pubkey, signature::Keypair,
-    signature::Signature, signer::Signer, transaction::Transaction,
+    instruction::Instruction, pubkey::Pubkey, signature::Keypair, signature::Signature,
+    signer::Signer,
 };
 use solana_transaction_status::TransactionStatus;
 use tokio::task;
 use tokio::time::sleep;
 
-use crate::models::{
-    errors::{JitoMultipleAccountsError, JitoSendTransactionError, JitoTransactionExecutionError},
-    submit_stats::SubmitStats,
+use crate::{
+    models::{
+        errors::{
+            JitoMultipleAccountsError, JitoSendTransactionError, JitoTransactionExecutionError,
+        },
+        submit_stats::SubmitStats,
+    },
+    utils::v1_transaction::{
+        self, compile_v1_message, send_v1_transaction, send_v1_transaction_default,
+        simulate_v1_transaction, ComputeBudget, PackagedTransaction, V1Transaction,
+    },
 };
 
 use std::future::Future;
@@ -85,27 +91,27 @@ async fn simulate_instruction(
     priority_fee_in_microlamports: u64,
     max_cu_per_tx: u32,
 ) -> Result<Response<RpcSimulateTransactionResult>, ClientError> {
-    let test_tx = Transaction::new_signed_with_payer(
-        &[
-            ComputeBudgetInstruction::set_compute_unit_limit(max_cu_per_tx),
-            ComputeBudgetInstruction::set_compute_unit_price(priority_fee_in_microlamports),
-            instruction.to_owned(),
-        ],
-        Some(&signer.pubkey()),
-        &[signer],
-        Hash::default(),
-    );
+    let compute_budget = ComputeBudget {
+        compute_unit_limit: Some(max_cu_per_tx),
+        compute_unit_price: Some(priority_fee_in_microlamports),
+        ..ComputeBudget::default()
+    };
+    let config = RpcSimulateTransactionConfig {
+        sig_verify: false,
+        replace_recent_blockhash: true,
+        ..RpcSimulateTransactionConfig::default()
+    };
 
-    client
-        .simulate_transaction_with_config(
-            &test_tx,
-            RpcSimulateTransactionConfig {
-                sig_verify: false,
-                replace_recent_blockhash: true,
-                ..RpcSimulateTransactionConfig::default()
-            },
-        )
-        .await
+    // Other signers (e.g. oracle authorities) are not available here; `sig_verify` is off.
+    let test_tx = compile_v1_message(
+        &signer.pubkey(),
+        std::slice::from_ref(instruction),
+        &compute_budget,
+        Hash::default(),
+    )
+    .and_then(|message| V1Transaction::try_new(&message, &[signer], true))
+    .map_err(|e| ClientError::from(solana_client::client_error::ClientErrorKind::Custom(e)))?;
+    simulate_v1_transaction(client, &test_tx, config).await
 }
 
 async fn simulate_instruction_with_retry(
@@ -230,12 +236,6 @@ async fn find_ix_per_tx(
     max_cu_per_tx: u32,
 ) -> Result<usize, ClientError> {
     let blockhash = get_latest_blockhash_with_retry(client).await?;
-    let test_tx = Transaction::new_signed_with_payer(
-        &[instruction.to_owned()],
-        Some(&signer.pubkey()),
-        &[signer],
-        blockhash,
-    );
 
     let response = simulate_instruction_with_retry(
         client,
@@ -264,16 +264,43 @@ async fn find_ix_per_tx(
         .units_consumed
         .unwrap_or(DEFAULT_COMPUTE_LIMIT);
 
-    let serialized_size = Packet::from_data(None, &test_tx).unwrap().meta().size;
-
     // additional size per ix
     let size_per_ix =
         instruction.accounts.len() * size_of::<AccountMeta>() + instruction.data.len();
-    let size_max = (PACKET_DATA_SIZE - serialized_size + size_per_ix) / size_per_ix;
+
+    // Include the compute budget the transaction will be sent with; in V1 it is part of
+    // the message header and counts toward the size limit.
+    let compute_budget = ComputeBudget {
+        compute_unit_limit: Some(max_cu_per_tx),
+        compute_unit_price: Some(priority_fee_in_microlamports),
+        ..ComputeBudget::default()
+    };
+    let message = compile_v1_message(
+        &signer.pubkey(),
+        std::slice::from_ref(instruction),
+        &compute_budget,
+        blockhash,
+    )
+    .map_err(|e| ClientError::from(solana_client::client_error::ClientErrorKind::Custom(e)))?;
+    let num_signers = message.header.num_required_signatures as usize;
+    let serialized_size = 1 + message.size() + num_signers * size_of::<Signature>();
+    let size_max =
+        (v1_transaction::MAX_TRANSACTION_SIZE - serialized_size + size_per_ix) / size_per_ix;
+
+    // V1 has no lookup tables: cap by the 64 address limit, assuming every
+    // additional instruction brings only new accounts (plus the program id).
+    let accounts_per_ix = instruction.accounts.len() + 1;
+    let accounts_max = (v1_transaction::MAX_ADDRESSES as usize - message.account_keys.len()
+        + accounts_per_ix)
+        / accounts_per_ix;
+
+    let size_max = size_max
+        .min(accounts_max)
+        .min(v1_transaction::MAX_INSTRUCTIONS as usize);
 
     let compute_max = max_cu_per_tx as usize / compute as usize;
 
-    let size = size_max.min(compute_max);
+    let size = size_max.min(compute_max).max(1);
 
     Ok(size)
 }
@@ -331,21 +358,28 @@ async fn parallel_confirm_transactions(
     confirmed_signatures
 }
 
+fn sign_tx(
+    transaction: &PackagedTransaction,
+    signer: &Keypair,
+    blockhash: Hash,
+) -> Result<V1Transaction, String> {
+    V1Transaction::new_signed_with_payer(
+        &transaction.instructions,
+        &transaction.compute_budget,
+        &signer.pubkey(),
+        &[signer],
+        blockhash,
+    )
+}
+
 fn sign_txs(
-    transactions: &[&[Instruction]],
+    transactions: &[PackagedTransaction],
     signer: &Arc<Keypair>,
     blockhash: Hash,
-) -> Vec<Transaction> {
+) -> Vec<Result<V1Transaction, String>> {
     transactions
         .iter()
-        .map(|instructions| {
-            Transaction::new_signed_with_payer(
-                instructions,
-                Some(&signer.pubkey()),
-                &[signer.as_ref()],
-                blockhash,
-            )
-        })
+        .map(|transaction| sign_tx(transaction, signer, blockhash))
         .collect()
 }
 
@@ -356,7 +390,7 @@ const SURFPOOL_BATCH_SIZE: usize = 100;
 #[allow(unused)]
 pub async fn _parallel_execute_transactions_surfpool(
     client: &Arc<RpcClient>,
-    transactions: &[&[Instruction]],
+    transactions: &[PackagedTransaction],
     signer: &Arc<Keypair>,
     retry_count: u16,
     _confirmation_time: u64,
@@ -385,27 +419,22 @@ pub async fn _parallel_execute_transactions_surfpool(
                 .map_err(|e| JitoTransactionExecutionError::ClientError(e.to_string()))?;
 
             // Only sign/submit transactions in this batch that haven't succeeded
-            let pending: Vec<(usize, Transaction)> = batch
-                .iter()
-                .enumerate()
-                .filter_map(|(i, ixs)| {
-                    let global_idx = batch_offset + i;
-                    if matches!(
-                        results[global_idx],
-                        Err(JitoSendTransactionError::ExceededRetries)
-                    ) {
-                        let tx = Transaction::new_signed_with_payer(
-                            ixs,
-                            Some(&signer.pubkey()),
-                            &[signer.as_ref()],
-                            blockhash,
-                        );
-                        Some((global_idx, tx))
-                    } else {
-                        None
+            let mut pending: Vec<(usize, V1Transaction)> = Vec::new();
+            for (i, transaction) in batch.iter().enumerate() {
+                let global_idx = batch_offset + i;
+                if !matches!(
+                    results[global_idx],
+                    Err(JitoSendTransactionError::ExceededRetries)
+                ) {
+                    continue;
+                }
+                match sign_tx(transaction, signer, blockhash) {
+                    Ok(tx) => pending.push((global_idx, tx)),
+                    Err(e) => {
+                        results[global_idx] = Err(JitoSendTransactionError::TransactionError(e))
                     }
-                })
-                .collect();
+                }
+            }
 
             if pending.is_empty() {
                 break;
@@ -418,7 +447,7 @@ pub async fn _parallel_execute_transactions_surfpool(
                     let client = client.clone();
                     let idx = *idx;
                     let tx = tx.clone();
-                    async move { (idx, client.send_transaction_with_config(&tx, config).await) }
+                    async move { (idx, send_v1_transaction(&client, &tx, config).await) }
                 })
                 .collect();
 
@@ -467,7 +496,7 @@ pub async fn _parallel_execute_transactions_surfpool(
 }
 pub async fn parallel_execute_transactions(
     client: &Arc<RpcClient>,
-    transactions: &[&[Instruction]],
+    transactions: &[PackagedTransaction],
     signer: &Arc<Keypair>,
     retry_count: u16,
     confirmation_time: u64,
@@ -496,13 +525,22 @@ pub async fn parallel_execute_transactions(
                 continue; // Skip transactions that have already been confirmed
             }
 
+            let tx = match tx {
+                Ok(tx) => tx,
+                Err(e) => {
+                    warn!("Failed to build transaction: {e}");
+                    results[idx] = Err(JitoSendTransactionError::TransactionError(e.clone()));
+                    continue;
+                }
+            };
+
             if idx % 20 == 0 {
                 // Need to avoid spamming the rpc or lots of transactions will get dropped
                 sleep(Duration::from_secs(1)).await;
             }
 
             // Future optimization: submit these in parallel batches and refresh blockhash for every batch
-            match client.send_transaction(tx).await {
+            match send_v1_transaction_default(client, tx).await {
                 Ok(signature) => {
                     debug!("Submitted transaction signature={signature}");
                     submitted_signatures.insert(signature, idx);
@@ -517,9 +555,9 @@ pub async fn parallel_execute_transactions(
                         Some(TransactionError::AlreadyProcessed) => {
                             debug!(
                                 "Transaction already processed signature={}",
-                                tx.signatures[0]
+                                tx.signature()
                             );
-                            submitted_signatures.insert(tx.signatures[0], idx);
+                            submitted_signatures.insert(tx.signature(), idx);
                         }
                         Some(_) => {
                             match e.kind {
@@ -668,6 +706,8 @@ pub async fn parallel_execute_transactions(
     Ok(results)
 }
 
+/// Groups `instructions` into as few transactions as fit by size, accounts and compute.
+/// The returned groups carry no compute budget; callers attach one.
 pub async fn pack_instructions(
     client: &Arc<RpcClient>,
     instructions: &[Instruction],
@@ -738,32 +778,16 @@ pub async fn parallel_execute_chunk_instructions(
         return Ok(vec![]);
     }
 
-    let max_cu_per_tx = max_cu_per_tx.unwrap_or(DEFAULT_COMPUTE_LIMIT as u32);
+    let compute_budget = ComputeBudget {
+        compute_unit_limit: Some(max_cu_per_tx.unwrap_or(DEFAULT_COMPUTE_LIMIT as u32)),
+        compute_unit_price: Some(priority_fee_in_microlamports),
+        ..ComputeBudget::default()
+    };
 
-    let mut transactions: Vec<Vec<Instruction>> = vec![];
-
-    for ix in instructions.chunks(chunk_size) {
-        let mut tx = vec![];
-        tx.push(ComputeBudgetInstruction::set_compute_unit_limit(
-            DEFAULT_COMPUTE_LIMIT as u32,
-        ));
-        tx.extend(ix.to_vec());
-        transactions.push(tx);
-    }
-
-    for tx in transactions.iter_mut() {
-        tx.insert(
-            0,
-            ComputeBudgetInstruction::set_compute_unit_price(priority_fee_in_microlamports),
-        );
-        if max_cu_per_tx != DEFAULT_COMPUTE_LIMIT as u32 {
-            tx.insert(
-                0,
-                ComputeBudgetInstruction::set_compute_unit_limit(max_cu_per_tx),
-            );
-        }
-    }
-    let transactions: Vec<&[Instruction]> = transactions.iter().map(|c| c.as_slice()).collect();
+    let transactions: Vec<PackagedTransaction> = instructions
+        .chunks(chunk_size)
+        .map(|chunk| PackagedTransaction::new(chunk.to_vec(), compute_budget))
+        .collect();
 
     parallel_execute_transactions(
         client,
@@ -790,22 +814,29 @@ pub async fn parallel_execute_instructions(
         return Ok(vec![]);
     }
 
+    let explicit_cu_limit = max_cu_per_tx;
     let max_cu_per_tx = max_cu_per_tx.unwrap_or(DEFAULT_COMPUTE_LIMIT as u32);
 
-    let mut transactions: Vec<Vec<Instruction>> = vec![];
-
-    if no_pack {
+    let transactions: Vec<PackagedTransaction> = if no_pack {
         //TODO add option here to chunk X IXs
-        for ix in instructions.chunks(1) {
-            let mut tx = vec![];
-            tx.push(ComputeBudgetInstruction::set_compute_unit_limit(
-                DEFAULT_COMPUTE_LIMIT as u32,
-            ));
-            tx.extend(ix.to_vec());
-            transactions.push(tx);
-        }
+        let compute_budget = ComputeBudget {
+            compute_unit_limit: Some(max_cu_per_tx),
+            compute_unit_price: Some(priority_fee_in_microlamports),
+            ..ComputeBudget::default()
+        };
+        instructions
+            .iter()
+            .map(|ix| PackagedTransaction::new(vec![ix.clone()], compute_budget))
+            .collect()
     } else {
-        transactions = pack_instructions(
+        // Without an explicit limit, packed transactions get the runtime default of
+        // 200k CU per instruction.
+        let compute_budget = ComputeBudget {
+            compute_unit_limit: explicit_cu_limit,
+            compute_unit_price: Some(priority_fee_in_microlamports),
+            ..ComputeBudget::default()
+        };
+        pack_instructions(
             client,
             instructions,
             signer,
@@ -813,22 +844,11 @@ pub async fn parallel_execute_instructions(
             max_cu_per_tx,
         )
         .await
-        .map_err(|e| JitoTransactionExecutionError::ClientError(e.to_string()))?;
-    }
-
-    for tx in transactions.iter_mut() {
-        tx.insert(
-            0,
-            ComputeBudgetInstruction::set_compute_unit_price(priority_fee_in_microlamports),
-        );
-        if max_cu_per_tx != DEFAULT_COMPUTE_LIMIT as u32 {
-            tx.insert(
-                0,
-                ComputeBudgetInstruction::set_compute_unit_limit(max_cu_per_tx),
-            );
-        }
-    }
-    let transactions: Vec<&[Instruction]> = transactions.iter().map(|c| c.as_slice()).collect();
+        .map_err(|e| JitoTransactionExecutionError::ClientError(e.to_string()))?
+        .into_iter()
+        .map(|ixs| PackagedTransaction::new(ixs, compute_budget))
+        .collect()
+    };
 
     parallel_execute_transactions(
         client,
@@ -842,19 +862,21 @@ pub async fn parallel_execute_instructions(
 
 pub async fn submit_transactions(
     client: &Arc<RpcClient>,
-    transactions: Vec<Vec<Instruction>>,
+    transactions: Vec<PackagedTransaction>,
     keypair: &Arc<Keypair>,
     retry_count: u16,
     confirmation_time: u64,
 ) -> Result<SubmitStats, JitoTransactionExecutionError> {
     let mut stats = SubmitStats::default();
-    let tx_slice = transactions
-        .iter()
-        .map(|t| t.as_slice())
-        .collect::<Vec<_>>();
 
-    match parallel_execute_transactions(client, &tx_slice, keypair, retry_count, confirmation_time)
-        .await
+    match parallel_execute_transactions(
+        client,
+        &transactions,
+        keypair,
+        retry_count,
+        confirmation_time,
+    )
+    .await
     {
         Ok(results) => {
             stats.successes = results.iter().filter(|&tx| tx.is_ok()).count() as u64;
@@ -934,62 +956,29 @@ pub async fn submit_chunk_instructions(
     }
 }
 
-pub fn configure_instruction(
-    ixs: &[Instruction],
-    priority_fee: Option<u64>,
-    compute_limit: Option<u32>,
-    heap_size: Option<u32>,
-) -> Vec<Instruction> {
-    let mut instructions = ixs.to_vec();
-    if let Some(compute_limit) = compute_limit {
-        instructions.insert(
-            0,
-            ComputeBudgetInstruction::set_compute_unit_limit(compute_limit),
-        );
-    }
-    if let Some(priority_fee) = priority_fee {
-        instructions.insert(
-            0,
-            ComputeBudgetInstruction::set_compute_unit_price(priority_fee),
-        );
-    }
-    if let Some(heap_size) = heap_size {
-        instructions.insert(0, ComputeBudgetInstruction::request_heap_frame(heap_size));
-    }
-
-    instructions
-}
-
+/// Splits `ixs` into transactions of `chunk_size` instructions, each with `compute_budget`.
 pub fn package_instructions(
     ixs: &[Instruction],
     chunk_size: usize,
-    priority_fee: Option<u64>,
-    compute_limit: Option<u32>,
-    heap_size: Option<u32>,
-) -> Vec<Vec<Instruction>> {
+    compute_budget: ComputeBudget,
+) -> Vec<PackagedTransaction> {
     ixs.chunks(chunk_size)
-        .map(|chunk: &[Instruction]| {
-            configure_instruction(chunk, priority_fee, compute_limit, heap_size)
-        })
-        .collect::<Vec<Vec<Instruction>>>()
+        .map(|chunk| PackagedTransaction::new(chunk.to_vec(), compute_budget))
+        .collect()
 }
 
 pub async fn submit_packaged_transactions(
     client: &Arc<RpcClient>,
-    transactions: Vec<Vec<Instruction>>,
+    transactions: Vec<PackagedTransaction>,
     keypair: &Arc<Keypair>,
     retry_count: Option<u16>,
     retry_interval: Option<u64>,
 ) -> Result<SubmitStats, JitoTransactionExecutionError> {
     let mut stats = SubmitStats::default();
-    let tx_slice = transactions
-        .iter()
-        .map(|t| t.as_slice())
-        .collect::<Vec<_>>();
 
     match parallel_execute_transactions(
         client,
-        &tx_slice,
+        &transactions,
         keypair,
         retry_count.unwrap_or(3),
         retry_interval.unwrap_or(20),

@@ -1,3 +1,4 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -5,14 +6,11 @@ use anyhow::{anyhow, Result};
 use clap::Parser;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_program::instruction::Instruction;
-use solana_sdk::{
-    pubkey::Pubkey, signature::read_keypair_file, signer::Signer, transaction::Transaction,
-};
+use solana_sdk::{pubkey::Pubkey, signature::read_keypair_file, signer::Signer};
 use stakenet_sdk::utils::accounts::get_all_steward_accounts;
 
 use crate::{
-    commands::command_args::PermissionedParameters,
-    utils::{accounts::get_steward_state_address, transactions::configure_instruction},
+    commands::command_args::PermissionedParameters, utils::accounts::get_steward_state_address,
 };
 
 #[derive(Parser)]
@@ -106,28 +104,22 @@ pub async fn command_admin_mark_for_removal(
 
         let blockhash = client.get_latest_blockhash().await?;
 
-        let configured_ix = configure_instruction(
-            &[ix],
-            args.permissioned_parameters
-                .transaction_parameters
-                .priority_fee,
-            args.permissioned_parameters
-                .transaction_parameters
-                .compute_limit,
-            args.permissioned_parameters
-                .transaction_parameters
-                .heap_size,
-        );
+        let compute_budget = args
+            .permissioned_parameters
+            .transaction_parameters
+            .compute_budget();
+        let ixs = vec![ix];
 
-        let transaction = Transaction::new_signed_with_payer(
-            &configured_ix,
+        let transaction = CliTransaction::new_signed_with_payer(
+            &ixs,
+            &compute_budget,
             Some(&authority.pubkey()),
             &[&authority],
             blockhash,
         );
 
         let signature = client
-            .send_and_confirm_transaction_with_spinner(&transaction)
+            .send_and_confirm_cli_transaction_with_spinner(&transaction)
             .await?;
 
         println!("Signature: {signature}");

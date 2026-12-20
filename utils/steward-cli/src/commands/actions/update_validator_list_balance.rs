@@ -1,9 +1,11 @@
+use crate::utils::cli_transaction::{CliTransaction, RpcClientExt};
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::sync::Arc;
 
 use solana_client::{nonblocking::rpc_client::RpcClient, rpc_config::RpcSendTransactionConfig};
 use solana_sdk::{
     commitment_config::CommitmentConfig, pubkey::Pubkey, signature::read_keypair_file,
-    signer::Signer, transaction::Transaction,
+    signer::Signer,
 };
 use stakenet_sdk::utils::accounts::get_all_steward_accounts;
 
@@ -46,15 +48,16 @@ pub async fn command_update_validator_list_balance(
     );
 
     let recent_blockhash = client.get_latest_blockhash().await?;
-    let transaction = Transaction::new_signed_with_payer(
+    let transaction = CliTransaction::new_signed_with_payer(
         &[instruction],
+        &ComputeBudget::default(),
         Some(&payer.pubkey()),
         &[&*payer],
         recent_blockhash,
     );
 
     let signature = client
-        .send_and_confirm_transaction_with_spinner_and_config(
+        .send_and_confirm_cli_transaction_with_spinner_and_config(
             &transaction,
             CommitmentConfig::confirmed(),
             RpcSendTransactionConfig::default(),

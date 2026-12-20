@@ -105,6 +105,7 @@ async fn main() -> Result<()> {
     .init();
 
     let args = Args::parse();
+
     let commitment_config = args.commitment.into();
     let client = Arc::new(RpcClient::new_with_timeout_and_commitment(
         args.json_rpc_url.clone(),

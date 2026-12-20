@@ -1,3 +1,4 @@
+use stakenet_sdk::utils::v1_transaction::ComputeBudget;
 use std::sync::Arc;
 
 use anchor_lang::{InstructionData, ToAccountMetas};
@@ -68,16 +69,22 @@ pub async fn command_manually_copy_all_vote_accounts(
             .transaction_parameters
             .chunk_size
             .unwrap_or(1),
-        args.permissionless_parameters
-            .transaction_parameters
-            .priority_fee,
-        args.permissionless_parameters
-            .transaction_parameters
-            .compute_limit
-            .or(Some(1_400_000)),
-        args.permissionless_parameters
-            .transaction_parameters
-            .heap_size,
+        ComputeBudget {
+            compute_unit_limit: args
+                .permissionless_parameters
+                .transaction_parameters
+                .compute_limit
+                .or(Some(1_400_000)),
+            compute_unit_price: args
+                .permissionless_parameters
+                .transaction_parameters
+                .priority_fee,
+            heap_size: args
+                .permissionless_parameters
+                .transaction_parameters
+                .heap_size,
+            ..ComputeBudget::default()
+        },
     );
 
     if args
@@ -85,7 +92,9 @@ pub async fn command_manually_copy_all_vote_accounts(
         .transaction_parameters
         .print_tx
     {
-        txs_to_run.iter().for_each(|tx| print_base58_tx(tx));
+        txs_to_run
+            .iter()
+            .for_each(|tx| print_base58_tx(&tx.instructions));
     } else {
         println!("Submitting {} instructions", ixs_to_run.len());
         println!("Submitting {} transactions", txs_to_run.len());
