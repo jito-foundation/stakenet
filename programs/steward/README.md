@@ -139,7 +139,7 @@ Take a look at the implementation in [score.rs](./src/score.rs#L180)
 
 Once all the validators are scored, we need to calculate the stake distribution we will be aiming for during this cycle.
 
-The top N validators by overall score will become our validator set (where N = `num_delegation_validators`, currently 400), with each receiving 1/N of the pool's stake. If there are fewer than N validators eligible (having a non-zero score), the "ideal" validators are all of the eligible validators.
+The top N validators by overall score will become our validator set (where N = `num_delegation_validators`, currently 250 per JIP-43), with each receiving 1/N of the pool's stake. If there are fewer than N validators eligible (having a non-zero score), the "ideal" validators are all of the eligible validators.
 
 At the end of this step, we have a list of target delegations, representing proportions of the share of the pool, not fixed lamport amounts.
 
@@ -272,7 +272,7 @@ Administrators can:
 |                                               |                              |                                                                                                                                                                                                         |
 | **Delegation Parameters**                     |                              |                                                                                                                                                                                                         |
 | `instant_unstake_delinquency_threshold_ratio` | 0.70                         | Same as scoring_delinquency_threshold_ratio but evaluated every epoch                                                                                                                                   |
-| `num_delegation_validators`                   | 400                          | Number of validators who are eligible for stake (validator set size)                                                                                                                                    |
+| `num_delegation_validators`                   | 250                          | Number of validators who are eligible for stake (validator set size)                                                                                                                                    |
 | `scoring_unstake_cap_bps`                     | 750                          | Percent of total pool lamports that can be unstaked due to new delegation set (in basis points)                                                                                                         |
 | `instant_unstake_cap_bps`                     | 1000                         | Percent of total pool lamports that can be unstaked due to instant unstaking (in basis points)                                                                                                          |
 | `stake_deposit_unstake_cap_bps`               | 1000                         | Percent of total pool lamports that can be unstaked due to stake deposits above target lamports (in basis points)                                                                                       |
@@ -282,7 +282,7 @@ Administrators can:
 | `instant_unstake_epoch_progress`              | 0.90                         | Point in epoch progress before instant unstake can be computed                                                                                                                                          |
 | `instant_unstake_inputs_epoch_progress`       | 0.50                         | Inputs to "Compute Instant Unstake" need to be updated past this point in epoch progress                                                                                                                |
 | `num_epochs_between_scoring`                  | 10                           | Cycle length - Number of epochs to run the Monitor->Rebalance loop                                                                                                                                      |
-| `minimum_stake_lamports`                      | 5,000,000,000,000 (5000 SOL) | Minimum number of stake lamports for a validator to be considered for the pool                                                                                                                          |
+| `minimum_stake_lamports`                      | 25,000,000,000,000 (25000 SOL) | Minimum number of stake lamports for a validator to be considered for the pool                                                                                                                          |
 | `minimum_voting_epochs`                       | 5                            | Minimum number of consecutive epochs a validator has to vote before it can be considered for the pool                                                                                                   |
 
 ## Code and Tests
