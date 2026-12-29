@@ -1,4 +1,4 @@
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 
 use crate::constants::MAX_VALIDATORS;
 use crate::errors::StewardError::{
@@ -53,8 +53,8 @@ impl Default for DirectedStakeMeta {
 impl DirectedStakeMeta {
     pub const SIZE: usize = 8 + size_of::<Self>();
     pub const SEED: &'static [u8] = b"meta";
-    // Byte position of is_initialized field: 8 (discriminator) + 8*5 (u64 fields) + 62 (padding0) = 110
-    pub const IS_INITIALIZED_BYTE_POSITION: usize = 8 + 8 * 5 + 63;
+    // Byte position of is_initialized field: 8 (discriminator) + 8*2 (u64 fields) + 63 (padding0) = 87
+    pub const IS_INITIALIZED_BYTE_POSITION: usize = 8 + offset_of!(Self, is_initialized);
 
     /// Get the index of a particular validator in the targets array
     pub fn get_target_index(&self, vote_pubkey: &Pubkey) -> Option<usize> {
