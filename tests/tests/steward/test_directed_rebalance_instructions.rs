@@ -5,7 +5,8 @@ use jito_steward::{
     instructions::AuthorityType,
     stake_pool_utils::ValidatorList,
     state::directed_stake::{DirectedStakeMeta, DirectedStakeTarget},
-    DirectedStakeWhitelist, REBALANCE_DIRECTED_COMPLETE,
+    Config, DirectedStakeWhitelist, StewardStateAccountV2, StewardStateEnum,
+    REBALANCE_DIRECTED_COMPLETE,
 };
 use solana_program::{instruction::Instruction, sysvar};
 use solana_program_test::*;
@@ -14,7 +15,7 @@ use solana_sdk::{
     transaction::Transaction,
 };
 use spl_stake_pool::find_transient_stake_program_address;
-use tests::steward_fixtures::{serialized_steward_state_account, TestFixture};
+use tests::steward_fixtures::{serialized_config, serialized_steward_state_account, TestFixture};
 
 /// Helper function to set the directed stake whitelist authority
 async fn set_directed_stake_whitelist_authority(fixture: &TestFixture) {
@@ -669,4 +670,120 @@ async fn test_directed_rebalance_wrong_state() {
     fixture
         .submit_transaction_assert_error(tx, "InvalidState")
         .await;
+}
+
+async fn set_paused(fixture: &TestFixture, paused: bool) {
+    let mut config: Config = fixture
+        .load_and_deserialize(&fixture.steward_config.pubkey())
+        .await;
+    config.set_paused(paused);
+    fixture.ctx.borrow_mut().set_account(
+        &fixture.steward_config.pubkey(),
+        &serialized_config(config).into(),
+    );
+}
+
+async fn rebalance_directed_tx(fixture: &TestFixture, vote_account: Pubkey) -> Transaction {
+    let (stake_account, transient_stake_account, withdraw_authority) =
+        fixture.stake_accounts_for_validator(vote_account).await;
+
+    let rebalance_ix = Instruction {
+        program_id: jito_steward::id(),
+        accounts: jito_steward::accounts::RebalanceDirected {
+            config: fixture.steward_config.pubkey(),
+            state_account: fixture.steward_state,
+            directed_stake_meta: fixture.directed_stake_meta,
+            stake_pool: fixture.stake_pool_meta.stake_pool,
+            stake_pool_program: spl_stake_pool::id(),
+            withdraw_authority,
+            validator_list: fixture.stake_pool_meta.validator_list,
+            reserve_stake: fixture.stake_pool_meta.reserve,
+            stake_account,
+            transient_stake_account,
+            vote_account,
+            clock: sysvar::clock::id(),
+            rent: sysvar::rent::id(),
+            stake_history: sysvar::stake_history::id(),
+            stake_config: solana_program::stake::config::ID,
+            system_program: solana_program::system_program::id(),
+            stake_program: solana_program::stake::program::id(),
+        }
+        .to_account_metas(None),
+        data: jito_steward::instruction::RebalanceDirected {
+            directed_stake_meta_index: 0,
+        }
+        .data(),
+    };
+
+    Transaction::new_signed_with_payer(
+        &[
+            ComputeBudgetInstruction::request_heap_frame(256 * 1024),
+            ComputeBudgetInstruction::set_compute_unit_limit(1_400_000),
+            rebalance_ix,
+        ],
+        Some(&fixture.keypair.pubkey()),
+        &[&fixture.keypair],
+        fixture.get_latest_blockhash().await,
+    )
+}
+
+/// Asserts the call is rejected without side effects while paused, then that the same call
+/// transitions to Idle once unpaused, proving the setup reaches an early return.
+async fn assert_early_return_blocked_while_paused(fixture: &TestFixture, vote_account: Pubkey) {
+    set_paused(fixture, true).await;
+    let state_before = fixture.get_account(&fixture.steward_state).await;
+    let meta_before = fixture.get_account(&fixture.directed_stake_meta).await;
+
+    let tx = rebalance_directed_tx(fixture, vote_account).await;
+    fixture
+        .submit_transaction_assert_error(tx, "StateMachinePaused")
+        .await;
+
+    let state_after = fixture.get_account(&fixture.steward_state).await;
+    let meta_after = fixture.get_account(&fixture.directed_stake_meta).await;
+    assert!(state_before.data == state_after.data);
+    assert!(meta_before.data == meta_after.data);
+
+    set_paused(fixture, false).await;
+    let tx = rebalance_directed_tx(fixture, vote_account).await;
+    fixture.submit_transaction_assert_success(tx).await;
+
+    let state_account: StewardStateAccountV2 =
+        fixture.load_and_deserialize(&fixture.steward_state).await;
+    assert!(state_account.state.state_tag == StewardStateEnum::Idle);
+    assert!(state_account.state.has_flag(REBALANCE_DIRECTED_COMPLETE));
+}
+
+async fn set_rebalance_directed_state(fixture: &TestFixture) {
+    let mut state_account: StewardStateAccountV2 =
+        fixture.load_and_deserialize(&fixture.steward_state).await;
+    state_account.state.state_tag = StewardStateEnum::RebalanceDirected;
+    fixture.ctx.borrow_mut().set_account(
+        &fixture.steward_state,
+        &serialized_steward_state_account(state_account).into(),
+    );
+}
+
+#[tokio::test]
+async fn test_directed_rebalance_paused_validator_not_in_list() {
+    let fixture = setup_directed_stake_fixture().await;
+    set_rebalance_directed_state(&fixture).await;
+
+    let missing_vote_account = Pubkey::new_unique();
+    populate_directed_stake_meta_after_init(&fixture, missing_vote_account, 1_000_000_000, 0).await;
+
+    assert_early_return_blocked_while_paused(&fixture, missing_vote_account).await;
+}
+
+#[tokio::test]
+async fn test_directed_rebalance_paused_transition() {
+    let fixture = setup_directed_stake_fixture().await;
+    add_validator_to_pool(&fixture, Pubkey::new_unique()).await;
+    set_rebalance_directed_state(&fixture).await;
+
+    let vote_account = get_vote_account_at_index(&fixture, 0).await;
+    populate_directed_stake_meta_after_init(&fixture, vote_account, 1_000_000_000, 500_000_000)
+        .await;
+
+    assert_early_return_blocked_while_paused(&fixture, vote_account).await;
 }
