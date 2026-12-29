@@ -217,6 +217,17 @@ pub fn handler(ctx: Context<RebalanceDirected>, directed_stake_meta_index: usize
     let epoch_schedule = EpochSchedule::get()?;
     let config = ctx.accounts.config.load()?;
 
+    {
+        let state_account = ctx.accounts.state_account.load()?;
+        state_checks(
+            &clock,
+            &config,
+            &state_account,
+            &ctx.accounts.validator_list,
+            Some(StewardStateEnum::RebalanceDirected),
+        )?;
+    }
+
     // Vote pubkeys from directed stake meta entry and validator list must match
     // if the directed stake meta has valid entries
     let vote_pubkey_from_directed_stake_meta =
@@ -284,13 +295,6 @@ pub fn handler(ctx: Context<RebalanceDirected>, directed_stake_meta_index: usize
     {
         let mut state_account = ctx.accounts.state_account.load_mut()?;
 
-        // Check state first before allowing any reset logic
-        // This ensures we fail with InvalidState if called from wrong state
-        require!(
-            state_account.state.state_tag == StewardStateEnum::RebalanceDirected,
-            StewardError::InvalidState
-        );
-
         // If there are no more targets to rebalance, set the flag to REBALANCE_DIRECTED_COMPLETE
         // This will cause the state to transition to Idle
         if directed_stake_meta.all_targets_rebalanced_for_epoch(clock.epoch) {
@@ -306,14 +310,6 @@ pub fn handler(ctx: Context<RebalanceDirected>, directed_stake_meta_index: usize
             emit!(event);
             return Ok(());
         }
-
-        state_checks(
-            &clock,
-            &config,
-            &state_account,
-            &ctx.accounts.validator_list,
-            Some(StewardStateEnum::RebalanceDirected),
-        )?;
 
         // Check if staked lamports have been updated for this epoch
         if directed_stake_meta.targets[directed_stake_meta_index].staked_last_updated_epoch
