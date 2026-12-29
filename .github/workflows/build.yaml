@@ -59,13 +59,13 @@ jobs:
           sudo apt-get install -y protobuf-compiler libudev-dev libclang-dev
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-08-16
       - name: Install cargo-udeps from crates.io
         uses: baptiste0928/cargo-install@v3
         with:
           crate: cargo-udeps
           version: "0.1.57"
-      - run: cargo +nightly udeps --all-features --all-targets --tests
+      - run: cargo +nightly-2026-08-16 udeps --all-features --all-targets --tests
 
   build_release:
     name: build_release
