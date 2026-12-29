@@ -73,3 +73,45 @@ pub fn handler(ctx: Context<ReallocDirectedStakeMeta>) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of;
+
+    /// Runs `is_initialized` against raw account data populated through the real struct layout
+    fn check_is_initialized(initialized: bool, first_vote_pubkey: Pubkey) -> bool {
+        // u64-backed so the struct is correctly aligned after the 8-byte discriminator
+        let mut words = vec![0u64; DirectedStakeMeta::SIZE.div_ceil(size_of::<u64>())];
+        let data = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..DirectedStakeMeta::SIZE];
+
+        let meta: &mut DirectedStakeMeta = bytemuck::from_bytes_mut(&mut data[8..]);
+        meta.is_initialized = initialized.into();
+        meta.targets[0].vote_pubkey = first_vote_pubkey;
+
+        let key = Pubkey::new_unique();
+        let owner = crate::id();
+        let mut lamports = 0;
+        let account_info =
+            AccountInfo::new(&key, false, true, &mut lamports, data, &owner, false, 0);
+        is_initialized(&account_info)
+    }
+
+    #[test]
+    fn test_is_initialized_byte_position() {
+        // Pinned to the deployed account layout: discriminator + two u64s + padding0
+        assert_eq!(DirectedStakeMeta::IS_INITIALIZED_BYTE_POSITION, 87);
+    }
+
+    #[test]
+    fn test_is_initialized_ignores_first_target() {
+        // Byte 23 of the first vote pubkey was previously misread as is_initialized
+        let mut zero_byte_pubkey = [0xff; 32];
+        zero_byte_pubkey[23] = 0;
+
+        for vote_pubkey in [zero_byte_pubkey, [0xff; 32], [0; 32]] {
+            assert!(check_is_initialized(true, vote_pubkey.into()));
+            assert!(!check_is_initialized(false, vote_pubkey.into()));
+        }
+    }
+}
